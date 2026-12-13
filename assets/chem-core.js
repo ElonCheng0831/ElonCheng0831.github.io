@@ -192,7 +192,7 @@
     var lhs = terms(sides[0]);
     var rhs = terms(sides[1]);
     if (!lhs.length || !rhs.length) return { ok: false, error: "方程式两边都要有物质" };
-    if (lhs.length + rhs.length > 8) return { ok: false, error: "一次最多配平 8 种物质" };
+    if (lhs.length + rhs.length > 12) return { ok: false, error: "一次最多配平 12 种物质（现在有 " + (lhs.length + rhs.length) + " 种）" };
     return { ok: true, lhs: lhs, rhs: rhs };
   }
 
@@ -264,46 +264,91 @@
     }
     if (!free.length) return { ok: false, error: "这条方程式只有全零解，请检查物质是否守恒" };
 
-    if (free.length > 1) {
-      return { ok: false, error: "这条方程式有多个独立配平方式（可能是并列反应），请拆成两条分别配平" };
-    }
-
-    var f = free[0];
-    var x = new Array(n).fill(null);
-    x[f] = F(1, 1);
-
-    for (var pi = 0; pi < pivots.length; pi++) {
-      var pc = pivots[pi];
-      var val = F(0, 1);
-      for (var c4 = 0; c4 < n; c4++) {
-        if (c4 === pc) continue;
-        if (fIsZero(A[pi][c4])) continue;
-        val = fSub(val, fMul(A[pi][c4], x[c4] || F(0, 1)));
+    /* 零空间基：某个自由变量取 1、其余自由变量取 0，回代求主元列 */
+    function basisFor(freeCol) {
+      var b = new Array(n);
+      for (var q = 0; q < n; q++) b[q] = F(0, 1);
+      b[freeCol] = F(1, 1);
+      for (var pi2 = 0; pi2 < pivots.length; pi2++) {
+        var pc2 = pivots[pi2];
+        var val2 = F(0, 1);
+        for (var c5 = 0; c5 < n; c5++) {
+          if (c5 === pc2) continue;
+          if (fIsZero(A[pi2][c5])) continue;
+          val2 = fSub(val2, fMul(A[pi2][c5], b[c5]));
+        }
+        b[pc2] = val2;
       }
-      x[pc] = val;
+      return b;
     }
 
-    /* 全部同乘一个数，让自由变量所在的一组为正 */
-    var sign = 1;
-    for (var s2 = 0; s2 < n; s2++) {
-      var v = x[s2];
-      if (!fIsZero(v)) { sign = v.n > 0 ? 1 : -1; break; }
-    }
-    if (sign < 0) {
-      for (var s3 = 0; s3 < n; s3++) x[s3] = F(-x[s3].n, x[s3].d);
+    /* 有理向量 → 全正、互质整数；只要有一个 ≤0 就返回 null */
+    function toPositiveInts(vec) {
+      for (var i5 = 0; i5 < vec.length; i5++) {
+        if (vec[i5].n <= 0) return null;
+      }
+      var den2 = 1;
+      for (var i6 = 0; i6 < vec.length; i6++) den2 = lcm(den2, vec[i6].d);
+      var out = vec.map(function (v6) { return v6.n * (den2 / v6.d); });
+      var g2 = 0;
+      for (var i7 = 0; i7 < out.length; i7++) g2 = gcd(g2, out[i7]);
+      if (g2 > 1) out = out.map(function (v7) { return v7 / g2; });
+      return out;
     }
 
-    /* 乘以分母的最小公倍数 → 整数，再除以最大公约数 → 最简 */
-    var den = 1;
-    for (var s4 = 0; s4 < n; s4++) den = lcm(den, x[s4].d);
-    var ints = x.map(function (fv) { return fv.n * (den / fv.d); });
-    var g = 0;
-    for (var s5 = 0; s5 < n; s5++) g = gcd(g, ints[s5]);
-    if (g > 1) ints = ints.map(function (v2) { return v2 / g; });
+    var ints = null;
 
-    var negative = ints.filter(function (v3) { return v3 <= 0; });
-    if (negative.length) {
-      return { ok: false, error: "配平后出现非正系数，请检查方程式两边是否写反" };
+    if (free.length === 1) {
+      ints = toPositiveInts(basisFor(free[0]));
+      if (!ints) {
+        var flipped = basisFor(free[0]).map(function (v8) { return F(-v8.n, v8.d); });
+        ints = toPositiveInts(flipped);
+      }
+    } else {
+      /* 解不唯一：在零空间里做有界整数搜索，挑系数和最小的全正解 */
+      var basis = free.map(basisFor);
+      var dim = free.length;
+      var K = dim <= 2 ? 12 : dim === 3 ? 8 : 5;
+      var base = 2 * K + 1;
+      var best = null, bestSum = Infinity, seenKeys = {};
+      var total = Math.pow(base, dim);
+      for (var t = 0; t < total; t++) {
+        var rest = t, allZero = true;
+        var combo = new Array(dim);
+        for (var d2 = 0; d2 < dim; d2++) {
+          combo[d2] = (rest % base) - K;
+          rest = Math.floor(rest / base);
+          if (combo[d2] !== 0) allZero = false;
+        }
+        if (allZero) continue;
+
+        var cand = new Array(n);
+        for (var i8 = 0; i8 < n; i8++) {
+          var acc = F(0, 1);
+          for (var d3 = 0; d3 < dim; d3++) {
+            if (combo[d3] === 0) continue;
+            acc = fAdd(acc, fMul(F(combo[d3], 1), basis[d3][i8]));
+          }
+          cand[i8] = acc;
+        }
+
+        var pos = toPositiveInts(cand);
+        if (!pos) continue;
+        var key = pos.join(",");
+        if (seenKeys[key]) continue;
+        seenKeys[key] = true;
+        var sum = 0;
+        for (var i9 = 0; i9 < pos.length; i9++) sum += pos[i9];
+        if (sum < bestSum) { bestSum = sum; best = pos; }
+      }
+      ints = best;
+    }
+
+    if (!ints) {
+      return {
+        ok: false,
+        error: "配不出全为正的整数系数：多半是漏写了某种产物（比如生成水 H₂O），也可能是方程式两边写反了",
+      };
     }
 
     /* 质量比 */
